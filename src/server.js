@@ -130,6 +130,50 @@ async function setupDatabase() {
       try { const s=require('./db/seed'); await (typeof s==='function'?s():Promise.resolve()); console.log('✅ Seed done!'); } catch(e){ console.log('⚠️ seed:',e.message); }
     }
 
+    // ── Ensure new societies columns exist on older deployments ─────────────
+    try {
+      await pool.query(`
+        ALTER TABLE societies ADD COLUMN IF NOT EXISTS is_demo BOOLEAN DEFAULT FALSE;
+        ALTER TABLE societies ADD COLUMN IF NOT EXISTS billing_email VARCHAR(150);
+        ALTER TABLE societies ADD COLUMN IF NOT EXISTS registered_at TIMESTAMP DEFAULT NOW();
+      `);
+    } catch(e) { console.log('⚠️ societies columns:', e.message); }
+
+    // ── Auto-seed demo society ────────────────────────────────────────────────
+    try {
+      const bcrypt = require('bcryptjs');
+      const demoExists = await pool.query("SELECT id FROM societies WHERE is_demo = TRUE LIMIT 1");
+      if (demoExists.rows.length === 0) {
+        const demoHash = await bcrypt.hash('Demo@12345', 10);
+        await pool.query(`
+          INSERT INTO societies
+            (name, slug, address, city, state, total_flats, secretary_name, secretary_phone, secretary_email, password, plan, status, trial_ends_at, is_demo)
+          VALUES
+            ('SocietyPro Demo', 'demo', '123 Demo Street', 'Mumbai', 'Maharashtra',
+             50, 'Demo Admin', '9999999999', 'demo@societyproapp.com', $1,
+             'standard', 'active', '2099-12-31', TRUE)
+          ON CONFLICT (secretary_email) DO NOTHING
+        `, [demoHash]);
+        // Add demo tenants
+        const demoSoc = await pool.query("SELECT id FROM societies WHERE slug='demo' LIMIT 1");
+        if (demoSoc.rows.length > 0) {
+          const sid = demoSoc.rows[0].id;
+          const tenantHash = await bcrypt.hash('A-101', 10);
+          await pool.query(`
+            INSERT INTO tenants (flat, name, phone, email, members, status, society_id, password) VALUES
+            ('A-101','Rahul Sharma','9876543210','rahul@example.com',3,'Active',$1,$2),
+            ('A-102','Priya Patel','9876543211','priya@example.com',2,'Active',$1,$2),
+            ('B-201','Amit Kumar','9876543212','amit@example.com',4,'Active',$1,$2),
+            ('B-202','Sunita Joshi','9876543213','sunita@example.com',1,'Active',$1,$2)
+            ON CONFLICT DO NOTHING
+          `, [sid, tenantHash]);
+          console.log('✅ Demo society seeded: demo@societyproapp.com / Demo@12345');
+        }
+      } else {
+        console.log('✅ Demo society already exists');
+      }
+    } catch(e) { console.log('⚠️ Demo society seed:', e.message); }
+
     // ── Auto-create default super admin if none exists ────────────────────────
     try {
       const bcrypt = require('bcryptjs');

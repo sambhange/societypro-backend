@@ -26,6 +26,9 @@ const setupSaaS = async () => {
         plan            VARCHAR(30)  DEFAULT 'starter',
         status          VARCHAR(30)  DEFAULT 'trial',
         trial_ends_at   TIMESTAMP    DEFAULT (NOW() + INTERVAL '30 days'),
+        is_demo         BOOLEAN      DEFAULT FALSE,
+        billing_email   VARCHAR(150),
+        registered_at   TIMESTAMP    DEFAULT NOW(),
         created_at      TIMESTAMP    DEFAULT NOW(),
         updated_at      TIMESTAMP    DEFAULT NOW()
       );

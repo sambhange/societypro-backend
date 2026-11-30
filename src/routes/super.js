@@ -164,6 +164,22 @@ router.get('/societies/:id', superAdminAuth, async (req, res) => {
   } catch (err) { res.status(500).json({ success: false, message: err.message }); }
 });
 
+// ── PATCH /api/super/societies/:id/trial — extend trial ──────────────────────
+router.patch('/societies/:id/trial', superAdminAuth, async (req, res) => {
+  try {
+    const { days = 30 } = req.body;
+    const { rows } = await pool.query(
+      `UPDATE societies SET
+         trial_ends_at = GREATEST(COALESCE(trial_ends_at, NOW()), NOW()) + ($1 || ' days')::INTERVAL,
+         status = CASE WHEN status='expired' THEN 'trial' ELSE status END,
+         updated_at = NOW()
+       WHERE id=$2 RETURNING id, name, status, trial_ends_at`,
+      [days, req.params.id]
+    );
+    res.json({ success: true, society: rows[0] });
+  } catch (err) { res.status(500).json({ success: false, message: err.message }); }
+});
+
 // ── PATCH /api/super/societies/:id/status — suspend/activate ─────────────────
 router.patch('/societies/:id/status', superAdminAuth, async (req, res) => {
   try {

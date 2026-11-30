@@ -53,10 +53,10 @@ const setupSaaS = async () => {
     // Seed plans
     await client.query(`
       INSERT INTO plans (name, slug, price_per_flat, billing_cycle, max_flats, features) VALUES
-      ('Starter',  'starter',  25, 'monthly', 50,   ARRAY['Dashboard','Tenants','Maintenance','Payments','Announcements','Meetings','Gallery']),
-      ('Standard', 'standard', 40, 'monthly', 200,  ARRAY['Everything in Starter','SMS Alerts','Visitor Log','Parking','Complaints','Forum','Polls','Committee','File Repository']),
-      ('Premium',  'premium',  60, 'monthly', NULL, ARRAY['Everything in Standard','Home Services','Properties Marketplace','Facility Booking','White-label','Priority Support'])
-      ON CONFLICT (slug) DO NOTHING;
+      ('Starter',  'starter',  25, 'monthly', 50,   ARRAY['Dashboard & Reports','Tenant Management','Maintenance Billing','Announcements','Meetings','Gallery']),
+      ('Standard', 'standard', 35, 'monthly', 200,  ARRAY['Everything in Starter','Visitor Log','Parking Management','Complaints Tracker','Community Forum','Polls & Voting','Committee Management','File Repository']),
+      ('Premium',  'premium',  50, 'monthly', NULL, ARRAY['Everything in Standard','Facility Booking','Home Services','Properties Marketplace','SMS Alerts','Priority Support','White-label'])
+      ON CONFLICT (slug) DO UPDATE SET price_per_flat = EXCLUDED.price_per_flat, features = EXCLUDED.features;
     `);
 
     // ── Subscriptions ────────────────────────────────────────────────────────

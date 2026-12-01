@@ -55,6 +55,7 @@ app.use('/api/facilities',    safeRoute('./routes/facilities'));
 app.use('/api/sms',           safeRoute('./routes/sms'));
 app.use('/api/saas',          safeRoute('./routes/saas'));
 app.use('/api/super',         safeRoute('./routes/super'));
+app.use('/api/resident',      safeRoute('./routes/resident'));
 
 // ── Dashboard ─────────────────────────────────────────────────────────────────
 app.get('/api/dashboard', async (req, res) => {

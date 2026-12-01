@@ -71,15 +71,22 @@ app.get('/api/dashboard', async (req, res) => {
       } catch(_) {}
     }
 
-    // Filter by society_id when available
+    // Filter by society_id — if null/missing, return zeros (new society with no data)
     const sid = society_id;
-    const where = sid ? ' WHERE society_id = $1' : '';
-    const args  = sid ? [sid] : [];
+    if (!sid) {
+      return res.json({ success:true, stats:{
+        total_tenants:0, pending_dues:0, open_complaints:0,
+        total_collected:0, collection_rate:0, total_flats:50,
+      }});
+    }
 
-    const t = await pool.query(`SELECT COUNT(*) FROM tenants${where}`,        args).catch(()=>({rows:[{count:0}]}));
-    const m = await pool.query(`SELECT COUNT(*) FROM maintenance${where} ${sid ? "AND status='Pending'" : "WHERE status='Pending'"}`, args).catch(()=>({rows:[{count:0}]}));
-    const c = await pool.query(`SELECT COUNT(*) FROM complaints${where} ${sid ? "AND status='Open'" : "WHERE status='Open'"}`,         args).catch(()=>({rows:[{count:0}]}));
-    const p = await pool.query(`SELECT COALESCE(SUM(amount),0) as total FROM payments${where}`, args).catch(()=>({rows:[{total:0}]}));
+    const where = ' WHERE society_id = $1';
+    const args  = [sid];
+
+    const t = await pool.query(`SELECT COUNT(*) FROM tenants${where}`,                             args).catch(()=>({rows:[{count:0}]}));
+    const m = await pool.query(`SELECT COUNT(*) FROM maintenance${where} AND status='Pending'`,    args).catch(()=>({rows:[{count:0}]}));
+    const c = await pool.query(`SELECT COUNT(*) FROM complaints${where} AND status='Open'`,        args).catch(()=>({rows:[{count:0}]}));
+    const p = await pool.query(`SELECT COALESCE(SUM(amount),0) as total FROM payments${where}`,    args).catch(()=>({rows:[{total:0}]}));
 
     // Get society info for total_flats
     let total_flats = 50;

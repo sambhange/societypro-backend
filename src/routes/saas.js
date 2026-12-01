@@ -63,9 +63,9 @@ router.post('/register', async (req, res) => {
         INSERT INTO societies (
           name, slug, address, city, state, pincode, total_flats, wings,
           secretary_name, secretary_email, secretary_phone, password,
-          status, plan, created_at
+          status, plan, trial_ends_at, created_at
         )
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'trial',$13,NOW())
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'trial',$13,NOW() + INTERVAL '30 days',NOW())
         RETURNING id`,
         [
           name, slug,

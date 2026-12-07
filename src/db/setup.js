@@ -14,11 +14,14 @@ const createTables = async () => {
         password    VARCHAR(255) NOT NULL,
         role        VARCHAR(50)  DEFAULT 'secretary',
         phone       VARCHAR(15),
+        society_id  INTEGER,
         avatar_url  TEXT,
         created_at  TIMESTAMP DEFAULT NOW(),
         updated_at  TIMESTAMP DEFAULT NOW()
       );
     `);
+    // Ensure society_id column exists on older deployments
+    await client.query(`ALTER TABLE admins ADD COLUMN IF NOT EXISTS society_id INTEGER`).catch(()=>{});
 
     // ── Tenants ─────────────────────────────────────────────────────────
     await client.query(`

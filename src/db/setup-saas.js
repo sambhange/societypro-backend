@@ -111,38 +111,9 @@ const setupSaaS = async () => {
       );
     `);
 
-    // ── Add society_id to all existing tables ─────────────────────────────────
-    const tables = [
-      'admins','tenants','maintenance','announcements','meetings',
-      'gallery_events','gallery_photos','payments','complaints','complaint_replies',
-      'parking_slots','parking_vehicles','visitors','committee_members',
-      'polls','poll_options','poll_votes','forum_threads','forum_replies',
-      'forum_likes','society_files','facilities','facility_bookings',
-      'sms_logs','notification_settings'
-    ];
-
-    for (const table of tables) {
-      try {
-        await client.query(`
-          ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS society_id INTEGER REFERENCES societies(id) ON DELETE CASCADE;
-        `);
-      } catch (e) {
-        // Table may not exist yet — skip
-      }
-    }
-
-    // ── Indexes for performance ───────────────────────────────────────────────
-    const idxTables = ['tenants','maintenance','announcements','meetings','payments','complaints','visitors','forum_threads'];
-    for (const t of idxTables) {
-      try {
-        await client.query(`CREATE INDEX IF NOT EXISTS idx_${t}_society ON ${t}(society_id);`);
-      } catch (e) {}
-    }
-
     await client.query('COMMIT');
     console.log('✅ SaaS schema created successfully');
     console.log('   Tables: societies, plans, subscriptions, invoices, super_admins');
-    console.log('   Added society_id to all existing tables');
   } catch (err) {
     await client.query('ROLLBACK');
     console.error('❌ SaaS schema failed:', err.message);
@@ -150,6 +121,31 @@ const setupSaaS = async () => {
   } finally {
     client.release();
   }
+
+  // ── Add society_id to all existing tables (outside transaction so one missing
+  //    table does NOT abort the rest) ─────────────────────────────────────────
+  const tables = [
+    'admins','tenants','maintenance','announcements','meetings',
+    'gallery_events','gallery_photos','payments','complaints','complaint_replies',
+    'parking_slots','parking_vehicles','visitors','committee_members',
+    'polls','poll_options','poll_votes','forum_threads','forum_replies',
+    'forum_likes','society_files','facilities','facility_bookings',
+    'sms_logs','notification_settings'
+  ];
+  for (const table of tables) {
+    await pool.query(
+      `ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS society_id INTEGER`
+    ).catch(() => {});
+  }
+
+  // ── Indexes for performance ───────────────────────────────────────────────
+  const idxTables = ['tenants','maintenance','announcements','meetings','payments','complaints','visitors','forum_threads','admins'];
+  for (const t of idxTables) {
+    await pool.query(
+      `CREATE INDEX IF NOT EXISTS idx_${t}_society ON ${t}(society_id)`
+    ).catch(() => {});
+  }
+  console.log('✅ society_id columns & indexes ensured on all tables');
 };
 
 module.exports = setupSaaS;

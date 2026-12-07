@@ -138,14 +138,18 @@ async function setupDatabase() {
       try { const s=require('./db/seed'); await (typeof s==='function'?s():Promise.resolve()); console.log('✅ Seed done!'); } catch(e){ console.log('⚠️ seed:',e.message); }
     }
 
-    // ── Ensure new societies columns exist on older deployments ─────────────
+    // ── Ensure new columns exist on older deployments ───────────────────────
     try {
-      await pool.query(`
-        ALTER TABLE societies ADD COLUMN IF NOT EXISTS is_demo BOOLEAN DEFAULT FALSE;
-        ALTER TABLE societies ADD COLUMN IF NOT EXISTS billing_email VARCHAR(150);
-        ALTER TABLE societies ADD COLUMN IF NOT EXISTS registered_at TIMESTAMP DEFAULT NOW();
-      `);
+      await pool.query(`ALTER TABLE societies ADD COLUMN IF NOT EXISTS is_demo BOOLEAN DEFAULT FALSE`);
+      await pool.query(`ALTER TABLE societies ADD COLUMN IF NOT EXISTS billing_email VARCHAR(150)`);
+      await pool.query(`ALTER TABLE societies ADD COLUMN IF NOT EXISTS registered_at TIMESTAMP DEFAULT NOW()`);
     } catch(e) { console.log('⚠️ societies columns:', e.message); }
+
+    // CRITICAL: ensure admins.society_id exists (required for multi-tenant login)
+    try {
+      await pool.query(`ALTER TABLE admins ADD COLUMN IF NOT EXISTS society_id INTEGER`);
+      console.log('✅ admins.society_id column ensured');
+    } catch(e) { console.log('⚠️ admins.society_id:', e.message); }
 
     // ── Auto-seed demo society ────────────────────────────────────────────────
     try {

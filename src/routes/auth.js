@@ -23,6 +23,9 @@ router.post('/login', async (req, res) => {
 
     // ── Check ALL possible tables ─────────────────────────────────────────────
 
+    // Ensure society_id column exists before the JOIN (defensive — no-op if already there)
+    await pool.query(`ALTER TABLE admins ADD COLUMN IF NOT EXISTS society_id INTEGER`).catch(()=>{});
+
     // 1. Check admins table (try with societies JOIN first, fall back to plain query)
     try {
       const r = await pool.query(

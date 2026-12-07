@@ -43,12 +43,13 @@ router.post('/register', async (req, res) => {
   }
 
   try {
-    // Check if email already exists
-    const existing = await pool.query(
-      'SELECT id FROM admins WHERE email = $1', [secretary_email]
-    ).catch(() => ({ rows: [] }));
+    // Check if email already exists (check both admins AND societies tables)
+    const [existingAdmin, existingSociety] = await Promise.all([
+      pool.query('SELECT id FROM admins WHERE LOWER(email) = LOWER($1)', [secretary_email]).catch(() => ({ rows: [] })),
+      pool.query('SELECT id FROM societies WHERE LOWER(secretary_email) = LOWER($1)', [secretary_email]).catch(() => ({ rows: [] })),
+    ]);
 
-    if (existing.rows.length > 0) {
+    if (existingAdmin.rows.length > 0 || existingSociety.rows.length > 0) {
       return res.status(400).json({ success:false, message:'Email already registered. Please login instead.' });
     }
 

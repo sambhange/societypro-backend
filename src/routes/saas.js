@@ -20,8 +20,8 @@ router.get('/plans', async (req, res) => {
   try {
     const plans = [
       { id:1, name:'Starter',  slug:'starter',  price_per_flat:25, max_flats:50,   features:['Dashboard & Reports','Tenant Management','Maintenance Billing','Announcements','Meetings','Gallery'] },
-      { id:2, name:'Standard', slug:'standard', price_per_flat:35, max_flats:200,  features:['Everything in Starter','Visitor Log','Parking Management','Complaints Tracker','Community Forum','Polls & Voting','Committee Management','File Repository'] },
-      { id:3, name:'Premium',  slug:'premium',  price_per_flat:50, max_flats:null, features:['Everything in Standard','Facility Booking','Home Services','Properties Marketplace','SMS Alerts','Priority Support','White-label'] },
+      { id:2, name:'Standard', slug:'standard', price_per_flat:40, max_flats:200,  features:['Everything in Starter','Visitor Log','Parking Management','Complaints Tracker','Community Forum','Polls & Voting','Committee Management','File Repository'] },
+      { id:3, name:'Premium',  slug:'premium',  price_per_flat:60, max_flats:null, features:['Everything in Standard','Facility Booking','Home Services','Properties Marketplace','SMS Alerts','Priority Support','White-label'] },
     ];
     res.json({ success:true, plans });
   } catch (err) {

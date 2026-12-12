@@ -131,16 +131,23 @@ router.post('/login', async (req, res) => {
       }
     }
 
-    // Default society name
+    // Heal admins that were created without a society (earlier registration bug):
+    // give them their own empty society instead of falling back to shared/demo data.
+    if ((!society || !society.name) && !user.society_id && role !== 'resident') {
+      try {
+        const slug = (user.name || 'society').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'') + '-' + Date.now();
+        const r = await pool.query(
+          `INSERT INTO societies (name, slug, total_flats, secretary_name, secretary_email, secretary_phone, password, status, plan, trial_ends_at)
+           VALUES ($1,$2,50,$3,$4,$5,$6,'trial','starter',NOW() + INTERVAL '30 days') RETURNING *`,
+          [`${user.name || 'My'}'s Society`, slug, user.name || '', user.email, user.phone || '', user.password]
+        );
+        society = r.rows[0];
+        user.society_id = society.id;
+        await pool.query('UPDATE admins SET society_id=$1 WHERE id=$2', [society.id, user.id]).catch(()=>{});
+      } catch(e) { console.error('society heal failed:', e.message); }
+    }
     if (!society || !society.name) {
-      society = {
-        id:          user.society_id || 1,
-        name:        'SocietyPro',
-        plan:        'standard',
-        total_flats: 50,
-        city:        '',
-        state:       '',
-      };
+      society = { id: user.society_id || null, name: 'My Society', plan: 'starter', total_flats: 0, city: '', state: '' };
     }
 
     // ── Generate Token ────────────────────────────────────────────────────────
@@ -168,9 +175,9 @@ router.post('/login', async (req, res) => {
       },
       society: {
         id:          society.id,
-        name:        society.name || 'SocietyPro',
+        name:        society.name || 'My Society',
         plan:        society.plan || 'standard',
-        total_flats: society.total_flats || 50,
+        total_flats: society.total_flats || 0,
         city:        society.city || '',
         state:       society.state || '',
       },

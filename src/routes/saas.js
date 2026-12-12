@@ -71,7 +71,8 @@ router.post('/register', async (req, res) => {
         [
           name, slug,
           address||'', city||'', state||'', pincode||'',
-          parseInt(total_flats)||50, wings||'A',
+          parseInt(total_flats)||50,
+          (Array.isArray(wings) ? wings : String(wings||'A').split(/[\s,]+/)).map(w=>String(w).trim()).filter(Boolean),
           secretary_name||name, secretary_email, secretary_phone||'', hashedPassword,
           plan_slug||'starter'
         ]
@@ -79,8 +80,8 @@ router.post('/register', async (req, res) => {
       societyId = societyResult.rows[0].id;
       console.log(`✅ Society created: ${name} (id=${societyId})`);
     } catch (e) {
-      console.log('Society insert failed:', e.message, '— creating admin without society');
-      societyId = null;
+      console.error('Society insert failed:', e.message);
+      return res.status(500).json({ success:false, message:'Could not create society: ' + e.message });
     }
 
     // Ensure admins table has society_id column

@@ -130,7 +130,7 @@ const setupSaaS = async () => {
     'parking_slots','parking_vehicles','visitors','committee_members',
     'polls','poll_options','poll_votes','forum_threads','forum_replies',
     'forum_likes','society_files','facilities','facility_bookings',
-    'sms_logs','notification_settings'
+    'sms_logs','notification_settings','properties','service_bookings','notifications'
   ];
   for (const table of tables) {
     await pool.query(

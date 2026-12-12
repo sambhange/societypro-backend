@@ -6,8 +6,10 @@ const router  = express.Router();
 // GET /api/dashboard — complete stats for the dashboard
 router.get('/', auth, async (req, res) => {
   try {
+    const sid = req.user && req.user.society_id;
+    if (!sid) return res.status(403).json({ success: false, message: 'No society' });
     const [tenants, maintenance, announcements, meetings, payments, bookings] = await Promise.all([
-      pool.query("SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE status='Active') AS active FROM tenants"),
+      pool.query("SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE status='Active') AS active FROM tenants WHERE society_id=$1", [sid]),
       pool.query(`
         SELECT
           COUNT(*) AS total,
@@ -17,12 +19,12 @@ router.get('/', auth, async (req, res) => {
           SUM(amount) FILTER (WHERE status='Paid') AS collected,
           SUM(amount) FILTER (WHERE status<>'Paid') AS pending_amount
         FROM maintenance
-        WHERE month = TO_CHAR(NOW(), 'Month YYYY')
-      `),
-      pool.query("SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE pinned) AS pinned FROM announcements"),
-      pool.query("SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE status='Upcoming') AS upcoming FROM meetings"),
-      pool.query("SELECT COALESCE(SUM(amount),0) AS total FROM payments WHERE status='Success' AND DATE_TRUNC('month',paid_at)=DATE_TRUNC('month',NOW())"),
-      pool.query("SELECT COUNT(*) AS total FROM service_bookings WHERE status='Confirmed'"),
+        WHERE month = TO_CHAR(NOW(), 'Month YYYY') AND society_id = $1
+      `, [sid]),
+      pool.query("SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE pinned) AS pinned FROM announcements WHERE society_id=$1", [sid]),
+      pool.query("SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE status='Upcoming') AS upcoming FROM meetings WHERE society_id=$1", [sid]),
+      pool.query("SELECT COALESCE(SUM(amount),0) AS total FROM payments WHERE status='Success' AND society_id=$1 AND DATE_TRUNC('month',paid_at)=DATE_TRUNC('month',NOW())", [sid]),
+      pool.query("SELECT COUNT(*) AS total FROM service_bookings WHERE status='Confirmed' AND society_id=$1", [sid]),
     ]);
 
     // Monthly collection trend (last 6 months)
@@ -30,19 +32,21 @@ router.get('/', auth, async (req, res) => {
       SELECT TO_CHAR(DATE_TRUNC('month', paid_at), 'Mon') AS month,
              SUM(amount)::int AS collected
       FROM payments
-      WHERE status = 'Success' AND paid_at >= NOW() - INTERVAL '6 months'
+      WHERE status = 'Success' AND society_id = $1 AND paid_at >= NOW() - INTERVAL '6 months'
       GROUP BY DATE_TRUNC('month', paid_at)
       ORDER BY DATE_TRUNC('month', paid_at)
-    `);
+    `, [sid]);
 
     // Recent announcements
     const recent = await pool.query(
-      "SELECT id, title, type, pinned, created_at FROM announcements ORDER BY pinned DESC, created_at DESC LIMIT 5"
+      "SELECT id, title, type, pinned, created_at FROM announcements WHERE society_id=$1 ORDER BY pinned DESC, created_at DESC LIMIT 5",
+      [sid]
     );
 
     // Upcoming meetings
     const upcoming = await pool.query(
-      "SELECT * FROM meetings WHERE status='Upcoming' ORDER BY date ASC LIMIT 3"
+      "SELECT * FROM meetings WHERE status='Upcoming' AND society_id=$1 ORDER BY date ASC LIMIT 3",
+      [sid]
     );
 
     res.json({
@@ -74,25 +78,28 @@ router.get('/', auth, async (req, res) => {
 router.post('/send-reminder', auth, async (req, res) => {
   try {
     const { month } = req.body;
+    const sid = req.user && req.user.society_id;
+    if (!sid) return res.status(403).json({ success: false, message: 'No society' });
     const { rows } = await pool.query(`
       SELECT m.flat, m.name, m.amount, t.phone
       FROM maintenance m
-      LEFT JOIN tenants t ON t.flat = m.flat
-      WHERE m.month = $1 AND m.status IN ('Pending','Overdue') AND t.phone IS NOT NULL`,
-      [month]
+      LEFT JOIN tenants t ON t.flat = m.flat AND t.society_id = m.society_id
+      WHERE m.month = $1 AND m.society_id = $2 AND m.status IN ('Pending','Overdue') AND t.phone IS NOT NULL`,
+      [month, sid]
     );
 
     // Log notifications (actual SMS/WhatsApp needs Twilio — see .env)
     if (rows.length) {
       const values = rows.map((_, i) =>
-        `($${i*3+1},'sms',$${i*3+2},$${i*3+3})`
+        `($${i*4+1},'sms',$${i*4+2},$${i*4+3},$${i*4+4})`
       ).join(',');
       const params = rows.flatMap(r => [
         r.phone,
         `Dear ${r.name}, your maintenance of ₹${r.amount} for ${month} is pending. Please pay at ${process.env.FRONTEND_URL}/payments`,
-        'sent'
+        'sent',
+        sid
       ]);
-      await pool.query(`INSERT INTO notifications (recipient, type, message, status) VALUES ${values}`, params);
+      await pool.query(`INSERT INTO notifications (recipient, type, message, status, society_id) VALUES ${values}`, params);
     }
 
     res.json({ success: true, sent: rows.length, message: `Reminders queued for ${rows.length} tenants.` });

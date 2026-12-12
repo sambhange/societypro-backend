@@ -43,7 +43,12 @@ app.use('/api/auth',          safeRoute('./routes/auth'));
 app.use('/api/tenants',       safeRoute('./routes/tenants'));
 app.use('/api/maintenance',   safeRoute('./routes/maintenance'));
 app.use('/api/payments',      safeRoute('./routes/payments'));
-app.use('/api/announcements', safeRoute('./routes/content'));
+try {
+  const content = require('./routes/content');
+  app.use('/api/announcements', content.announceRouter);
+  app.use('/api/meetings',      content.meetingsRouter);
+  app.use('/api/gallery',       content.galleryRouter);
+} catch (e) { console.warn('⚠️  content routes failed:', e.message); }
 app.use('/api/complaints',    safeRoute('./routes/complaints'));
 app.use('/api/parking',       safeRoute('./routes/parking'));
 app.use('/api/visitors',      safeRoute('./routes/visitors'));
@@ -185,6 +190,23 @@ async function setupDatabase() {
         console.log('✅ Demo society already exists');
       }
     } catch(e) { console.log('⚠️ Demo society seed:', e.message); }
+
+    // ── Per-society data: backfill old rows to the demo society, flat unique per society ──
+    try {
+      const demo = await pool.query("SELECT id FROM societies WHERE is_demo = TRUE ORDER BY id LIMIT 1");
+      if (demo.rows.length) {
+        const did = demo.rows[0].id;
+        const tbls = ['tenants','maintenance','announcements','meetings','gallery_events','gallery_photos','payments',
+          'complaints','complaint_replies','parking_slots','parking_vehicles','visitors','committee_members','polls',
+          'forum_threads','forum_replies','society_files','facilities','facility_bookings','properties'];
+        for (const t of tbls) {
+          await pool.query(`UPDATE ${t} SET society_id=$1 WHERE society_id IS NULL`, [did]).catch(()=>{});
+        }
+      }
+      await pool.query('ALTER TABLE tenants DROP CONSTRAINT IF EXISTS tenants_flat_key').catch(()=>{});
+      await pool.query('CREATE UNIQUE INDEX IF NOT EXISTS tenants_society_flat_uq ON tenants(society_id, flat)').catch(e=>console.log('⚠️ flat idx:', e.message));
+      console.log('✅ society_id backfill + per-society flat uniqueness done');
+    } catch(e) { console.log('⚠️ backfill:', e.message); }
 
     // ── Auto-create default super admin if none exists ────────────────────────
     try {

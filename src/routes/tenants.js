@@ -3,20 +3,27 @@ const pool    = require('../db/pool');
 const auth    = require('../middleware/auth');
 const router  = express.Router();
 
+
+// Every route needs a logged-in user that belongs to a society
+router.use(auth, (req, res, next) => {
+  if (!req.user || !req.user.society_id)
+    return res.status(403).json({ success: false, message: 'No society' });
+  req.sid = req.user.society_id;
+  next();
+});
+
 // GET /api/tenants — list ONLY this society's tenants
-router.get('/', auth, async (req, res) => {
+router.get('/', async (req, res) => {
   try {
-    const society_id = req.user?.society_id;
+    const society_id = req.sid;
     const { search = '', status = '', wing = '' } = req.query;
 
     let query  = 'SELECT * FROM tenants WHERE 1=1';
     const params = [];
 
     // Always scope by society_id
-    if (society_id) {
-      params.push(society_id);
-      query += ` AND society_id = $${params.length}`;
-    }
+    params.push(society_id);
+    query += ` AND society_id = $${params.length}`;
 
     if (search) {
       params.push(`%${search}%`);
@@ -34,13 +41,11 @@ router.get('/', auth, async (req, res) => {
 });
 
 // GET /api/tenants/:id — only if belongs to same society
-router.get('/:id', auth, async (req, res) => {
+router.get('/:id', async (req, res) => {
   try {
-    const society_id = req.user?.society_id;
-    const query = society_id
-      ? 'SELECT * FROM tenants WHERE id = $1 AND society_id = $2'
-      : 'SELECT * FROM tenants WHERE id = $1';
-    const params = society_id ? [req.params.id, society_id] : [req.params.id];
+    const society_id = req.sid;
+    const query = 'SELECT * FROM tenants WHERE id = $1 AND society_id = $2';
+    const params = [req.params.id, society_id];
     const { rows } = await pool.query(query, params);
     if (!rows.length) return res.status(404).json({ success: false, message: 'Tenant not found.' });
     res.json({ success: true, tenant: rows[0] });
@@ -50,12 +55,12 @@ router.get('/:id', auth, async (req, res) => {
 });
 
 // POST /api/tenants
-router.post('/', auth, async (req, res) => {
+router.post('/', async (req, res) => {
   try {
     const { flat, name, phone, email, members, status, join_date, aadhaar, notes, password } = req.body;
     if (!flat || !name) return res.status(400).json({ success: false, message: 'Flat and name are required.' });
 
-    const society_id = req.user?.society_id || null;
+    const society_id = req.sid;
 
     // Ensure tenants table has needed columns
     await pool.query(`
@@ -82,21 +87,15 @@ router.post('/', auth, async (req, res) => {
 });
 
 // PUT /api/tenants/:id — only if belongs to same society
-router.put('/:id', auth, async (req, res) => {
+router.put('/:id', async (req, res) => {
   try {
-    const society_id = req.user?.society_id;
+    const society_id = req.sid;
     const { flat, name, phone, email, members, status, aadhaar, notes } = req.body;
 
-    const query = society_id
-      ? `UPDATE tenants SET flat=$1, name=$2, phone=$3, email=$4, members=$5,
+    const query = `UPDATE tenants SET flat=$1, name=$2, phone=$3, email=$4, members=$5,
          status=$6, aadhaar=$7, notes=$8, updated_at=NOW()
-         WHERE id=$9 AND society_id=$10 RETURNING *`
-      : `UPDATE tenants SET flat=$1, name=$2, phone=$3, email=$4, members=$5,
-         status=$6, aadhaar=$7, notes=$8, updated_at=NOW()
-         WHERE id=$9 RETURNING *`;
-    const params = society_id
-      ? [flat, name, phone, email, members, status, aadhaar, notes, req.params.id, society_id]
-      : [flat, name, phone, email, members, status, aadhaar, notes, req.params.id];
+         WHERE id=$9 AND society_id=$10 RETURNING *`;
+    const params = [flat, name, phone, email, members, status, aadhaar, notes, req.params.id, society_id];
 
     const { rows } = await pool.query(query, params);
     if (!rows.length) return res.status(404).json({ success: false, message: 'Tenant not found.' });
@@ -107,13 +106,11 @@ router.put('/:id', auth, async (req, res) => {
 });
 
 // DELETE /api/tenants/:id — only if belongs to same society
-router.delete('/:id', auth, async (req, res) => {
+router.delete('/:id', async (req, res) => {
   try {
-    const society_id = req.user?.society_id;
-    const query = society_id
-      ? 'DELETE FROM tenants WHERE id=$1 AND society_id=$2 RETURNING id'
-      : 'DELETE FROM tenants WHERE id=$1 RETURNING id';
-    const params = society_id ? [req.params.id, society_id] : [req.params.id];
+    const society_id = req.sid;
+    const query = 'DELETE FROM tenants WHERE id=$1 AND society_id=$2 RETURNING id';
+    const params = [req.params.id, society_id];
     const { rows } = await pool.query(query, params);
     if (!rows.length) return res.status(404).json({ success: false, message: 'Tenant not found.' });
     res.json({ success: true, message: 'Tenant deleted.' });
@@ -123,11 +120,11 @@ router.delete('/:id', auth, async (req, res) => {
 });
 
 // GET /api/tenants/:id/maintenance
-router.get('/:id/maintenance', auth, async (req, res) => {
+router.get('/:id/maintenance', async (req, res) => {
   try {
     const { rows } = await pool.query(
-      'SELECT * FROM maintenance WHERE tenant_id = $1 ORDER BY created_at DESC',
-      [req.params.id]
+      'SELECT * FROM maintenance WHERE tenant_id = $1 AND society_id = $2 ORDER BY created_at DESC',
+      [req.params.id, req.sid]
     );
     res.json({ success: true, records: rows });
   } catch (err) {

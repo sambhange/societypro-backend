@@ -3,9 +3,17 @@ const pool    = require('../db/pool');
 const auth    = require('../middleware/auth');
 const router  = express.Router();
 
+// Society scoping helper: returns society_id or sends 403
+const sidOf = (req, res) => {
+  const sid = req.user && req.user.society_id;
+  if (!sid) { res.status(403).json({ success: false, message: 'No society' }); return null; }
+  return sid;
+};
+
 // GET /api/polls
-router.get('/', async (req, res) => {
+router.get('/', auth, async (req, res) => {
   try {
+    const sid = sidOf(req, res); if (!sid) return;
     const { status, category } = req.query;
     let query  = `
       SELECT p.*,
@@ -14,8 +22,8 @@ router.get('/', async (req, res) => {
         SUM(po.votes)::int AS total_votes
       FROM polls p
       JOIN poll_options po ON po.poll_id = p.id
-      WHERE 1=1`;
-    const params = [];
+      WHERE p.society_id = $1`;
+    const params = [sid];
     if (status)   { params.push(status);   query += ` AND p.status = $${params.length}`; }
     if (category) { params.push(category); query += ` AND p.category_id = $${params.length}`; }
     query += ' GROUP BY p.id ORDER BY p.created_at DESC';
@@ -25,13 +33,14 @@ router.get('/', async (req, res) => {
 });
 
 // GET /api/polls/:id
-router.get('/:id', async (req, res) => {
+router.get('/:id', auth, async (req, res) => {
   try {
+    const sid = sidOf(req, res); if (!sid) return;
     const { rows } = await pool.query(`
       SELECT p.*, json_agg(json_build_object('id',po.option_id,'label',po.label,'votes',po.votes) ORDER BY po.option_id) AS options,
         SUM(po.votes)::int AS total_votes
       FROM polls p JOIN poll_options po ON po.poll_id = p.id
-      WHERE p.id = $1 GROUP BY p.id`, [req.params.id]);
+      WHERE p.id = $1 AND p.society_id = $2 GROUP BY p.id`, [req.params.id, sid]);
     if (!rows.length) return res.status(404).json({ success: false, message: 'Poll not found.' });
     res.json({ success: true, poll: rows[0] });
   } catch (err) { res.status(500).json({ success: false, message: err.message }); }
@@ -40,6 +49,7 @@ router.get('/:id', async (req, res) => {
 // POST /api/polls  — create poll with options
 router.post('/', auth, async (req, res) => {
   try {
+    const sid = sidOf(req, res); if (!sid) return;
     const { title, description, category_id, end_date, options, created_by } = req.body;
     if (!title || !options || options.length < 2)
       return res.status(400).json({ success: false, message: 'Title and at least 2 options required.' });
@@ -48,9 +58,9 @@ router.post('/', auth, async (req, res) => {
     try {
       await client.query('BEGIN');
       const { rows } = await client.query(
-        `INSERT INTO polls (title, description, category_id, end_date, created_by)
-         VALUES ($1,$2,$3,$4,$5) RETURNING *`,
-        [title, description, category_id || 'general', end_date, created_by || 'Society Admin']
+        `INSERT INTO polls (title, description, category_id, end_date, created_by, society_id)
+         VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
+        [title, description, category_id || 'general', end_date, created_by || 'Society Admin', sid]
       );
       const pollId = rows[0].id;
       for (let i = 0; i < options.length; i++) {
@@ -69,13 +79,14 @@ router.post('/', auth, async (req, res) => {
 });
 
 // POST /api/polls/:id/vote  — cast a vote
-router.post('/:id/vote', async (req, res) => {
+router.post('/:id/vote', auth, async (req, res) => {
   try {
+    const sid = sidOf(req, res); if (!sid) return;
     const { option_id, voter_flat } = req.body;
     if (!option_id) return res.status(400).json({ success: false, message: 'option_id required.' });
 
     // Check poll is active
-    const poll = await pool.query("SELECT * FROM polls WHERE id=$1 AND status='Active'", [req.params.id]);
+    const poll = await pool.query("SELECT * FROM polls WHERE id=$1 AND status='Active' AND society_id=$2", [req.params.id, sid]);
     if (!poll.rows.length) return res.status(400).json({ success: false, message: 'Poll is not active.' });
 
     // Check flat hasn't already voted
@@ -106,12 +117,15 @@ router.post('/:id/vote', async (req, res) => {
 // PATCH /api/polls/:id/close
 router.patch('/:id/close', auth, async (req, res) => {
   try {
+    const sid = sidOf(req, res); if (!sid) return;
+    const owned = await pool.query('SELECT id FROM polls WHERE id=$1 AND society_id=$2', [req.params.id, sid]);
+    if (!owned.rows.length) return res.status(404).json({ success: false, message: 'Poll not found.' });
     const winner = await pool.query(
       'SELECT option_id FROM poll_options WHERE poll_id=$1 ORDER BY votes DESC LIMIT 1', [req.params.id]
     );
     const { rows } = await pool.query(
-      `UPDATE polls SET status='Closed', winner=$1, updated_at=NOW() WHERE id=$2 RETURNING *`,
-      [winner.rows[0]?.option_id, req.params.id]
+      `UPDATE polls SET status='Closed', winner=$1, updated_at=NOW() WHERE id=$2 AND society_id=$3 RETURNING *`,
+      [winner.rows[0]?.option_id, req.params.id, sid]
     );
     res.json({ success: true, poll: rows[0] });
   } catch (err) { res.status(500).json({ success: false, message: err.message }); }
@@ -120,7 +134,8 @@ router.patch('/:id/close', auth, async (req, res) => {
 // DELETE /api/polls/:id
 router.delete('/:id', auth, async (req, res) => {
   try {
-    await pool.query('DELETE FROM polls WHERE id=$1', [req.params.id]);
+    const sid = sidOf(req, res); if (!sid) return;
+    await pool.query('DELETE FROM polls WHERE id=$1 AND society_id=$2', [req.params.id, sid]);
     res.json({ success: true, message: 'Poll deleted.' });
   } catch (err) { res.status(500).json({ success: false, message: err.message }); }
 });

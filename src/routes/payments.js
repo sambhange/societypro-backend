@@ -1,6 +1,14 @@
 const express = require('express');
 const router  = express.Router();
 const pool    = require('../db/pool');
+const auth    = require('../middleware/auth');
+
+// Society scoping helper: returns society_id or sends 403
+const sidOf = (req, res) => {
+  const sid = req.user && req.user.society_id;
+  if (!sid) { res.status(403).json({ success: false, message: 'No society' }); return null; }
+  return sid;
+};
 
 // ── Lazy Razorpay init ────────────────────────────────────────────────────────
 const getRazorpay = () => {
@@ -14,13 +22,16 @@ const getRazorpay = () => {
 };
 
 // ── GET /api/payments ─────────────────────────────────────────────────────────
-router.get('/', async (req, res) => {
+router.get('/', auth, async (req, res) => {
   try {
+    const sid = sidOf(req, res); if (!sid) return;
     const result = await pool.query(
       `SELECT p.*, t.name as tenant_name, t.flat_number
        FROM payments p
        LEFT JOIN tenants t ON p.tenant_id = t.id
-       ORDER BY p.created_at DESC LIMIT 100`
+       WHERE p.society_id = $1
+       ORDER BY p.created_at DESC LIMIT 100`,
+      [sid]
     ).catch(() => ({ rows: [] }));
     res.json({ success:true, payments: result.rows });
   } catch (err) {
@@ -29,8 +40,9 @@ router.get('/', async (req, res) => {
 });
 
 // ── POST /api/payments/create-order ──────────────────────────────────────────
-router.post('/create-order', async (req, res) => {
+router.post('/create-order', auth, async (req, res) => {
   try {
+    const sid = sidOf(req, res); if (!sid) return;
     const { amount, tenant_id, maintenance_id } = req.body;
 
     // Check if society has their own Razorpay keys
@@ -76,8 +88,9 @@ router.post('/create-order', async (req, res) => {
 });
 
 // ── POST /api/payments/verify ─────────────────────────────────────────────────
-router.post('/verify', async (req, res) => {
+router.post('/verify', auth, async (req, res) => {
   try {
+    const sid = sidOf(req, res); if (!sid) return;
     const { razorpay_order_id, razorpay_payment_id, razorpay_signature, maintenance_id, tenant_id, amount } = req.body;
 
     const crypto = require('crypto');
@@ -92,16 +105,16 @@ router.post('/verify', async (req, res) => {
     // Mark maintenance as paid
     if (maintenance_id) {
       await pool.query(
-        `UPDATE maintenance SET status='Paid', paid_date=NOW(), transaction_id=$1 WHERE id=$2`,
-        [razorpay_payment_id, maintenance_id]
+        `UPDATE maintenance SET status='Paid', paid_date=NOW(), transaction_id=$1 WHERE id=$2 AND society_id=$3`,
+        [razorpay_payment_id, maintenance_id, sid]
       ).catch(e => console.log('Update error:', e.message));
     }
 
     // Record payment
     await pool.query(
-      `INSERT INTO payments (tenant_id, amount, payment_id, order_id, status, created_at)
-       VALUES ($1,$2,$3,$4,'completed',NOW())`,
-      [tenant_id||0, amount||0, razorpay_payment_id, razorpay_order_id]
+      `INSERT INTO payments (tenant_id, amount, payment_id, order_id, status, created_at, society_id)
+       VALUES ($1,$2,$3,$4,'completed',NOW(),$5)`,
+      [tenant_id||0, amount||0, razorpay_payment_id, razorpay_order_id, sid]
     ).catch(e => console.log('Payment insert error:', e.message));
 
     res.json({ success:true, message:'Payment verified successfully', payment_id: razorpay_payment_id });
@@ -111,21 +124,22 @@ router.post('/verify', async (req, res) => {
 });
 
 // ── POST /api/payments/manual ─────────────────────────────────────────────────
-router.post('/manual', async (req, res) => {
+router.post('/manual', auth, async (req, res) => {
   try {
+    const sid = sidOf(req, res); if (!sid) return;
     const { maintenance_id, tenant_id, amount, payment_mode, notes } = req.body;
 
     if (maintenance_id) {
       await pool.query(
-        `UPDATE maintenance SET status='Paid', paid_date=NOW(), payment_mode=$1, notes=$2 WHERE id=$3`,
-        [payment_mode||'Cash', notes||'', maintenance_id]
+        `UPDATE maintenance SET status='Paid', paid_date=NOW(), payment_mode=$1, notes=$2 WHERE id=$3 AND society_id=$4`,
+        [payment_mode||'Cash', notes||'', maintenance_id, sid]
       ).catch(e => console.log('Update error:', e.message));
     }
 
     await pool.query(
-      `INSERT INTO payments (tenant_id, amount, payment_mode, status, notes, created_at)
-       VALUES ($1,$2,$3,'completed',$4,NOW())`,
-      [tenant_id||0, amount||0, payment_mode||'Cash', notes||'']
+      `INSERT INTO payments (tenant_id, amount, payment_mode, status, notes, created_at, society_id)
+       VALUES ($1,$2,$3,'completed',$4,NOW(),$5)`,
+      [tenant_id||0, amount||0, payment_mode||'Cash', notes||'', sid]
     ).catch(e => console.log('Payment insert error:', e.message));
 
     res.json({ success:true, message:'Payment recorded successfully' });
@@ -135,15 +149,16 @@ router.post('/manual', async (req, res) => {
 });
 
 // ── GET /api/payments/stats ───────────────────────────────────────────────────
-router.get('/stats', async (req, res) => {
+router.get('/stats', auth, async (req, res) => {
   try {
+    const sid = sidOf(req, res); if (!sid) return;
     const stats = await pool.query(`
       SELECT 
         COUNT(*) as total_transactions,
         SUM(amount) as total_collected,
         COUNT(CASE WHEN status='completed' THEN 1 END) as successful
-      FROM payments
-    `).catch(() => ({ rows:[{ total_transactions:0, total_collected:0, successful:0 }] }));
+      FROM payments WHERE society_id = $1
+    `, [sid]).catch(() => ({ rows:[{ total_transactions:0, total_collected:0, successful:0 }] }));
     res.json({ success:true, stats: stats.rows[0] });
   } catch (err) {
     res.status(500).json({ success:false, message:err.message });

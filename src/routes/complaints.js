@@ -25,10 +25,19 @@ const router  = express.Router();
 //   created_at   TIMESTAMP DEFAULT NOW()
 // );
 
+
+// Every route needs a logged-in user that belongs to a society
+router.use(auth, (req, res, next) => {
+  if (!req.user || !req.user.society_id)
+    return res.status(403).json({ success: false, message: 'No society' });
+  req.sid = req.user.society_id;
+  next();
+});
+
 // GET /api/complaints
-router.get('/', auth, async (req, res) => {
+router.get('/', async (req, res) => {
   try {
-    const society_id = req.user?.society_id;
+    const society_id = req.sid;
     const { status, category, priority, flat } = req.query;
     let query = `
       SELECT c.*, COUNT(r.id)::int AS reply_count
@@ -56,9 +65,9 @@ router.get('/', auth, async (req, res) => {
 });
 
 // GET /api/complaints/:id  — with replies
-router.get('/:id', auth, async (req, res) => {
+router.get('/:id', async (req, res) => {
   try {
-    const complaint = await pool.query('SELECT * FROM complaints WHERE id=$1', [req.params.id]);
+    const complaint = await pool.query('SELECT * FROM complaints WHERE id=$1 AND society_id=$2', [req.params.id, req.sid]);
     if (!complaint.rows.length) return res.status(404).json({ success: false, message: 'Not found.' });
     const replies = await pool.query(
       'SELECT * FROM complaint_replies WHERE complaint_id=$1 ORDER BY created_at ASC',
@@ -71,43 +80,30 @@ router.get('/:id', auth, async (req, res) => {
 // POST /api/complaints  — raise new complaint (admin or resident)
 router.post('/', async (req, res) => {
   try {
-    const { flat, name, category, title, description, priority, society_id: bodySocietyId } = req.body;
+    const { flat, name, category, title, description, priority } = req.body;
     if (!flat || !title) return res.status(400).json({ success: false, message: 'Flat and title required.' });
 
-    // Try to get society_id from JWT (if authenticated) or body
-    let society_id = bodySocietyId || null;
-    try {
-      const jwt = require('jsonwebtoken');
-      const authHeader = req.headers.authorization;
-      if (authHeader?.startsWith('Bearer ')) {
-        const decoded = jwt.verify(authHeader.slice(7), process.env.JWT_SECRET || 'societypro-secret-2025');
-        society_id = decoded.society_id || society_id;
-      }
-    } catch(_) {}
-
-    await pool.query(`ALTER TABLE complaints ADD COLUMN IF NOT EXISTS society_id INTEGER`).catch(()=>{});
-
-    const count = await pool.query('SELECT COUNT(*) FROM complaints');
+    const count = await pool.query('SELECT COUNT(*) FROM complaints WHERE society_id=$1', [req.sid]);
     const ticketNo = `TKT${String(Number(count.rows[0].count) + 1).padStart(3, '0')}`;
 
     const { rows } = await pool.query(
       `INSERT INTO complaints (ticket_no, flat, name, category, title, description, priority, society_id)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
-      [ticketNo, flat, name, category || 'other', title, description, priority || 'Medium', society_id]
+      [ticketNo, flat, name, category || 'other', title, description, priority || 'Medium', req.sid]
     );
     res.status(201).json({ success: true, complaint: rows[0] });
   } catch (err) { res.status(500).json({ success: false, message: err.message }); }
 });
 
 // PATCH /api/complaints/:id/status  — update status (admin)
-router.patch('/:id/status', auth, async (req, res) => {
+router.patch('/:id/status', async (req, res) => {
   try {
     const { status } = req.body;
     const valid = ['Open', 'In Progress', 'Resolved', 'Closed'];
     if (!valid.includes(status)) return res.status(400).json({ success: false, message: 'Invalid status.' });
     const { rows } = await pool.query(
-      `UPDATE complaints SET status=$1, updated_at=NOW() WHERE id=$2 RETURNING *`,
-      [status, req.params.id]
+      `UPDATE complaints SET status=$1, updated_at=NOW() WHERE id=$2 AND society_id=$3 RETURNING *`,
+      [status, req.params.id, req.sid]
     );
     if (!rows.length) return res.status(404).json({ success: false, message: 'Not found.' });
     res.json({ success: true, complaint: rows[0] });
@@ -119,25 +115,27 @@ router.post('/:id/reply', async (req, res) => {
   try {
     const { message, replied_by } = req.body;
     if (!message) return res.status(400).json({ success: false, message: 'Message required.' });
+    const own = await pool.query('SELECT id FROM complaints WHERE id=$1 AND society_id=$2', [req.params.id, req.sid]);
+    if (!own.rows.length) return res.status(404).json({ success: false, message: 'Not found.' });
     const { rows } = await pool.query(
-      `INSERT INTO complaint_replies (complaint_id, replied_by, message)
-       VALUES ($1,$2,$3) RETURNING *`,
-      [req.params.id, replied_by || 'Admin', message]
+      `INSERT INTO complaint_replies (complaint_id, replied_by, message, society_id)
+       VALUES ($1,$2,$3,$4) RETURNING *`,
+      [req.params.id, replied_by || 'Admin', message, req.sid]
     );
     // Auto-update complaint status to In Progress if still Open
     await pool.query(
       `UPDATE complaints SET status='In Progress', updated_at=NOW()
-       WHERE id=$1 AND status='Open'`,
-      [req.params.id]
+       WHERE id=$1 AND status='Open' AND society_id=$2`,
+      [req.params.id, req.sid]
     );
     res.status(201).json({ success: true, reply: rows[0] });
   } catch (err) { res.status(500).json({ success: false, message: err.message }); }
 });
 
 // DELETE /api/complaints/:id  — admin only
-router.delete('/:id', auth, async (req, res) => {
+router.delete('/:id', async (req, res) => {
   try {
-    await pool.query('DELETE FROM complaints WHERE id=$1', [req.params.id]);
+    await pool.query('DELETE FROM complaints WHERE id=$1 AND society_id=$2', [req.params.id, req.sid]);
     res.json({ success: true, message: 'Complaint deleted.' });
   } catch (err) { res.status(500).json({ success: false, message: err.message }); }
 });
